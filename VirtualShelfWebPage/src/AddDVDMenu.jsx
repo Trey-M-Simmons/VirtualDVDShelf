@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import ExistingDVDForm from './ExistingDVDForm.jsx'
 import RemoveDVDForm from './RemoveDVDForm.jsx'
+import EditDVDForm from './EditDVDForm.jsx'
 import './AddDVDMenu.css'
 
 /**
@@ -13,7 +14,7 @@ function parseNames(value) {
   return value.split('\n').map((name) => name.trim()).filter(Boolean)
 }
 
-function AddDVDMenu({ baseURL, userName, onAdded, onRemoved, onOperationError, selectedDVD, open, setOpen }) {
+function AddDVDMenu({ baseURL, userName, onAdded, onRemoved, onUpdated, onOperationError, selectedDVD, open, setOpen }) {
   const [submitting, setSubmitting] = useState(false)
   const [action, setAction] = useState('')
   const [error, setError] = useState('')
@@ -115,6 +116,7 @@ function AddDVDMenu({ baseURL, userName, onAdded, onRemoved, onOperationError, s
             <option value="">Select an action</option>
             <option value="existing">Add an existing DVD</option>
             <option value="new">Create a new DVD</option>
+            <option value="edit">Edit a DVD</option>
             <option value="remove">Remove a DVD from my shelf</option>
           </select>
           <div hidden={action !== 'existing'}>
@@ -123,6 +125,9 @@ function AddDVDMenu({ baseURL, userName, onAdded, onRemoved, onOperationError, s
           {action === 'remove' && (
             <RemoveDVDForm baseURL={baseURL} userName={userName} dvd={selectedDVD} onRemoved={onRemoved} onOperationError={onOperationError} />
           )}
+          {action === 'edit' && (selectedDVD ? (
+            <EditDVDForm key={selectedDVD.id} baseURL={baseURL} userName={userName} dvd={selectedDVD} onUpdated={onUpdated} onOperationError={onOperationError} />
+          ) : <p className="add-dvd-hint">Click a DVD on the shelf to select it for editing.</p>)}
           <form onSubmit={submitDVD} hidden={action !== 'new'}>
             <label htmlFor="dvd-title">Title</label>
             <input id="dvd-title" name="title" type="text" required />

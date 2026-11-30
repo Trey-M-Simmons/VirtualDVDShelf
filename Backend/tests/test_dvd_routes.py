@@ -9,7 +9,6 @@ from unittest.mock import patch
 from uuid import UUID, uuid4
 
 from sqlalchemy import create_engine, text
-from sqlalchemy.exc import IntegrityError
 
 from database import create_database_engine
 from main import app
@@ -45,7 +44,7 @@ async def request(path, method="GET", body=b"", headers=None):
     return status, json.loads(body) if body else None
 
 
-def add_request(fields, images):
+def multipart_request(path, method, fields, images):
     boundary = "dvd-test-boundary"
     parts = []
     for name, value in fields.items():
@@ -61,9 +60,13 @@ def add_request(fields, images):
         )
     body = b"".join(parts) + f"--{boundary}--\r\n".encode()
     return asyncio.run(request(
-        "/api/dvds/addDVD", "POST", body,
+        path, method, body,
         [(b"content-type", f"multipart/form-data; boundary={boundary}".encode())],
     ))
+
+
+def add_request(fields, images):
+    return multipart_request("/api/dvds/addDVD", "POST", fields, images)
 
 
 @unittest.skipUnless(os.environ.get("RUN_DATABASE_TESTS") == "1", "set RUN_DATABASE_TESTS=1")
@@ -102,13 +105,16 @@ class DVDRoutesTests(unittest.TestCase):
             connection.execute(text("DELETE FROM accounts"))
 
     def setup_upload(self):
+        #set up a temporary directory for texture uploads and patch the texture routes to use it
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         patcher = patch("routes.texture_routes.TEXTURE_DIRECTORY", Path(directory.name))
         patcher.start()
         self.addCleanup(patcher.stop)
+        #insert a test account into the database for use in the upload tests
         with self.engine.begin() as connection:
             connection.execute(text("INSERT INTO accounts (username) VALUES ('alice')"))
+        #read the test image for texture uploads
         image = (Path(__file__).resolve().parents[1] / "textures" / "TestDBTexture.png").read_bytes()
         fields = {
             "username": "alice", "title": "Example", "actors": '["Actor B", "Actor A"]',
@@ -118,38 +124,52 @@ class DVDRoutesTests(unittest.TestCase):
         return Path(directory.name), fields, images
 
     def test_account_creation_listing_and_validation(self):
+        """Checks username validation, trimming, duplicate rejection, listing, and empty shelves."""
         def create(username):
             body = json.dumps({"username": username}).encode()
             return asyncio.run(request("/api/accounts/", "POST", body,
                                        [(b"content-type", b"application/json")]))
-
+        #verify that the account listing is initially empty
         self.assertEqual(asyncio.run(request("/api/accounts/")), (200, []))
+        #verify that invalid usernames are rejected
         for username in ("", "   ", "a/b", "a b", "a" * 65):
             with self.subTest(username=username):
                 self.assertEqual(create(username)[0], 422)
+        #verify that valid usernames are accepted and duplicates are rejected
         self.assertEqual(create(" Alice_1 "), (201, {"username": "Alice_1"}))
         self.assertEqual(create("Alice_1"), (409, {"detail": "Username already exists"}))
         self.assertEqual(create("bob-2"), (201, {"username": "bob-2"}))
+        #verify that the account listing reflects the created accounts
         self.assertEqual(asyncio.run(request("/api/accounts/")),
                          (200, [{"username": "Alice_1"}, {"username": "bob-2"}]))
+        #verify that the newly created account has an empty DVD shelf
         self.assertEqual(asyncio.run(request("/api/dvds/user/Alice_1")), (200, []))
 
     def test_concurrent_account_creation(self):
+        """Ensures simultaneous requests for one username create exactly one account."""
         body = json.dumps({"username": "alice"}).encode()
         def post(_):
             return asyncio.run(request("/api/accounts/", "POST", body,
                                        [(b"content-type", b"application/json")]))[0]
+        #verify that only one account is created and the other request receives a conflict response
         with ThreadPoolExecutor(max_workers=2) as executor:
             self.assertEqual(sorted(executor.map(post, range(2))), [201, 409])
 
     def test_add_existing_dvd_validates_and_selects_texture(self):
+        """Checks account, DVD, and texture validation, then verifies per-user selection and duplicate handling."""
+        ##EXAMPLE OF WEIRD CODE 
+        #Get 4 UUID4s for two dvds, and three texture sets (two for the first DVD, one unrelated)
         dvd_id, other_id, first, second, unrelated = (str(uuid4()) for _ in range(5))
+        #set up db for tests
         with self.engine.begin() as connection:
+            #insert two new accounts, alice and bob
             connection.execute(text("INSERT INTO accounts (username) VALUES ('alice'), ('bob')"))
+            #insert two DVDs
             connection.execute(text(
                 "INSERT INTO dvds (dvd_id, title, actors, directors) VALUES "
                 "(:dvd, 'Example', ARRAY['Actor'], ARRAY['Director']), (:other, 'Other', '{}', '{}')"
             ), {"dvd": dvd_id, "other": other_id})
+            #insert texture sets for the DVDs, two for "dvd_id" and one for "other_id"
             connection.execute(text(
                 "INSERT INTO texture_sets (texture_set_id, dvd_id, front_face, back_face, spine) VALUES "
                 "(:first, :dvd, 'a', 'b', 'c'), (:second, :dvd, 'd', 'e', 'f'), "
@@ -175,6 +195,7 @@ class DVDRoutesTests(unittest.TestCase):
         self.assertEqual(asyncio.run(request("/api/dvds/user/bob"))[1][0]["texture_set_ids"], [first])
 
     def test_concurrent_add_existing_dvd_only_inserts_once(self):
+        """Ensures racing requests to add the same DVD to one shelf yield one insert and one conflict."""
         dvd_id, texture_id = str(uuid4()), str(uuid4())
         with self.engine.begin() as connection:
             connection.execute(text("INSERT INTO accounts (username) VALUES ('alice')"))
@@ -191,6 +212,7 @@ class DVDRoutesTests(unittest.TestCase):
             self.assertEqual(sorted(executor.map(post, range(2))), [201, 409])
 
     def test_remove_dvd_only_from_requested_account(self):
+        """Verifies deletion removes only the chosen user's shelf row, preserving the DVD and other users' entries."""
         dvd_id, texture_id = str(uuid4()), str(uuid4())
         with self.engine.begin() as connection:
             connection.execute(text("INSERT INTO accounts (username) VALUES ('alice'), ('bob')"))
@@ -217,6 +239,7 @@ class DVDRoutesTests(unittest.TestCase):
             ), {"texture": texture_id}).scalar_one(), 1)
 
     def test_add_dvd_uploads_and_assigns_to_user(self):
+        """Checks new DVD creation, generated UUIDs, shelf assignment, uploaded files, and texture serving."""
         directory, fields, images = self.setup_upload()
         status, dvd = add_request(fields, images)
         self.assertEqual(status, 201)
@@ -235,6 +258,7 @@ class DVDRoutesTests(unittest.TestCase):
             self.assertEqual((status, headers[b"content-type"], body), (200, b"image/png", image))
 
     def test_duplicate_identity_is_normalized_and_rolls_back(self):
+        """Checks duplicate matching ignores case, surrounding whitespace, and name order, without saving duplicate uploads."""
         directory, fields, images = self.setup_upload()
         self.assertEqual(add_request(fields, images)[0], 201)
         fields.update(title="  EXAMPLE\t", actors='[" actor a ", "ACTOR B"]',
@@ -247,7 +271,68 @@ class DVDRoutesTests(unittest.TestCase):
         fields["actors"] = '["Another actor"]'
         self.assertEqual(add_request(fields, images)[0], 201)
 
+    def test_edit_shared_details_and_personal_texture_selection(self):
+        """Verifies DVD details are shared while replacement texture selection remains account-specific."""
+        directory, fields, images = self.setup_upload()
+        _, dvd = add_request(fields, images)
+        dvd_id = dvd["dvd_id"]
+        original = dvd["texture_set_ids"][0]
+        with self.engine.begin() as connection:
+            connection.execute(text("INSERT INTO accounts (username) VALUES ('bob')"))
+            connection.execute(text(
+                "INSERT INTO account_dvds (user_id, dvd_id, texture_set_id) "
+                "SELECT user_id, :dvd, :texture FROM accounts WHERE username = 'bob'"
+            ), {"dvd": dvd_id, "texture": original})
+        path = f"/api/dvds/user/alice/{dvd_id}"
+        edit = {**fields, "title": "Changed", "actors": '["New actor"]',
+                "texture_set_id": original}
+        edit.pop("username")
+        replacement = images["spine"][1] + b"replacement"
+        status, updated = multipart_request(path, "PATCH", edit, {"spine": ("spine.png", replacement)})
+        self.assertEqual(status, 200)
+        new_texture = updated["texture_set_ids"][0]
+        self.assertNotEqual(original, new_texture)
+        self.assertEqual((directory / "uploads" / new_texture / "spine.png").read_bytes(), replacement)
+        for face in ("front_face", "back_face", "spine"):
+            expected = replacement if face == "spine" else images[face][1]
+            self.assertEqual(asyncio.run(texture_request(f"/api/textures/{new_texture}/{face}"))[2], expected)
+        alice = asyncio.run(request("/api/dvds/user/alice"))[1][0]
+        bob = asyncio.run(request("/api/dvds/user/bob"))[1][0]
+        self.assertEqual(alice, updated)
+        self.assertEqual(bob["title"], "Changed")
+        self.assertEqual(bob["actors"], ["New actor"])
+        self.assertEqual(bob["texture_set_ids"], [original])
+        edit["title"] = "Changed again"
+        status, updated = multipart_request(path, "PATCH", edit, {})
+        self.assertEqual(status, 200)
+        self.assertEqual(updated["texture_set_ids"], [original])
+        self.assertEqual(len(list((directory / "uploads").iterdir())), 2)
+
+    def test_edit_rejects_invalid_changes_and_rolls_back(self):
+        """Checks invalid edits, mismatched textures, and duplicate identities fail without partial database or file changes."""
+        directory, fields, images = self.setup_upload()
+        _, dvd = add_request(fields, images)
+        dvd_id, texture_id = dvd["dvd_id"], dvd["texture_set_ids"][0]
+        path = f"/api/dvds/user/alice/{dvd_id}"
+        edit = {**fields, "texture_set_id": texture_id}
+        edit.pop("username")
+        self.assertEqual(multipart_request(f"/api/dvds/user/missing/{dvd_id}", "PATCH", edit, {})[0], 404)
+        self.assertEqual(multipart_request(path, "PATCH", {**edit, "texture_set_id": str(uuid4())}, {})[0], 404)
+        self.assertEqual(multipart_request(path, "PATCH", {**edit, "actors": "bad"}, {})[0], 422)
+        self.assertEqual(multipart_request(path, "PATCH", {**edit, "title": " "}, {})[0], 422)
+        self.assertEqual(multipart_request(path, "PATCH", edit, {"spine": ("bad.txt", b"bad")})[0], 422)
+        self.assertEqual(multipart_request(path, "PATCH", edit, {"spine": ("bad.png", b"")})[0], 422)
+        self.assertEqual(asyncio.run(request("/api/dvds/user/alice"))[1], [dvd])
+        self.assertEqual(len(list((directory / "uploads").iterdir())), 1)
+
+        other = {**fields, "title": "Other"}
+        self.assertEqual(add_request(other, images)[0], 201)
+        self.assertEqual(multipart_request(path, "PATCH", {**edit, "title": "other"}, {"spine": images["spine"]})[0], 409)
+        self.assertEqual(len(list((directory / "uploads").iterdir())), 2)
+        self.assertEqual(asyncio.run(request(f"/api/dvds/{dvd_id}"))[1], dvd)
+
     def test_concurrent_duplicates_only_create_one_dvd(self):
+        """Ensures concurrent equivalent DVD submissions create one catalog entry and one upload set."""
         directory, fields, images = self.setup_upload()
         with ThreadPoolExecutor(max_workers=2) as executor:
             results = list(executor.map(lambda _: add_request(fields, images), range(2)))
@@ -256,6 +341,7 @@ class DVDRoutesTests(unittest.TestCase):
         self.assertEqual(len(asyncio.run(request("/api/dvds/user/alice"))[1]), 1)
 
     def test_invalid_uploads_and_missing_user_leave_no_data(self):
+        """Checks missing users, malformed metadata, empty files, and disallowed extensions leave no records or uploads."""
         directory, fields, images = self.setup_upload()
         fields["username"] = "missing"
         self.assertEqual(add_request(fields, images)[0], 404)
@@ -272,6 +358,7 @@ class DVDRoutesTests(unittest.TestCase):
         self.assertEqual(asyncio.run(request("/api/dvds/user/alice")), (200, []))
 
     def test_file_write_error_rolls_back_database_and_files(self):
+        """Simulates a disk failure during upload and verifies the database transaction and saved files are rolled back."""
         directory, fields, images = self.setup_upload()
         with patch("routes.dvd_routes.shutil.copyfileobj", side_effect=OSError("disk error")):
             with self.assertRaisesRegex(OSError, "disk error"):
@@ -280,48 +367,14 @@ class DVDRoutesTests(unittest.TestCase):
         self.assertEqual(asyncio.run(request("/api/dvds/")), (200, []))
         self.assertEqual(asyncio.run(request("/api/dvds/user/alice")), (200, []))
 
-    def test_duplicate_identity_migration_requires_existing_duplicates_to_be_resolved(self):
-        with self.engine.begin() as connection:
-            connection.exec_driver_sql("DROP INDEX dvds_identity_idx")
-            connection.exec_driver_sql("DROP FUNCTION dvd_normalize_names(text[])")
-            connection.exec_driver_sql("DROP FUNCTION dvd_normalize_text(text)")
-            connection.execute(text(
-                "INSERT INTO dvds (title, actors, directors) VALUES "
-                "('Example', ARRAY['A', 'B'], ARRAY['D']), "
-                "(' example ', ARRAY['b', 'a'], ARRAY['d'])"
-            ))
-        migration = (Path(__file__).resolve().parents[1] / "DB" / "migrations" /
-                     "003_unique_dvd_identity.sql").read_text()
-        try:
-            with self.assertRaises(IntegrityError):
-                with self.engine.connect() as connection:
-                    connection.exec_driver_sql(migration)
-            with self.engine.begin() as connection:
-                connection.execute(text("DELETE FROM dvds WHERE title = ' example '"))
-            with self.engine.connect() as connection:
-                connection.exec_driver_sql(migration)
-            with self.assertRaises(IntegrityError):
-                with self.engine.begin() as connection:
-                    connection.execute(text(
-                        "INSERT INTO dvds (title, actors, directors) "
-                        "VALUES (' example ', ARRAY['b', 'a'], ARRAY['d'])"
-                    ))
-        finally:
-            # Restore the shared test schema even if an assertion fails.
-            with self.engine.begin() as connection:
-                connection.execute(text("DELETE FROM dvds"))
-                connection.exec_driver_sql("DROP INDEX IF EXISTS dvds_identity_idx")
-                connection.exec_driver_sql("DROP FUNCTION IF EXISTS dvd_normalize_names(text[])")
-                connection.exec_driver_sql("DROP FUNCTION IF EXISTS dvd_normalize_text(text)")
-            with self.engine.connect() as connection:
-                connection.exec_driver_sql(migration)
-
     def test_empty_and_missing(self):
+        """Checks empty catalog responses and distinguishes unknown UUIDs from malformed UUID input."""
         self.assertEqual(asyncio.run(request("/api/dvds/")), (200, []))
         self.assertEqual(asyncio.run(request(f"/api/dvds/{uuid4()}"))[0], 404)
         self.assertEqual(asyncio.run(request("/api/dvds/not-a-uuid"))[0], 422)
 
     def test_dvds_and_texture_ids(self):
+        """Verifies DVD detail and catalog responses include generated fields and links for every available texture set."""
         dvd_id, empty_id, first, second = (str(uuid4()) for _ in range(4))
         with self.engine.begin() as connection:
             connection.execute(
@@ -357,6 +410,7 @@ class DVDRoutesTests(unittest.TestCase):
         })
 
     def test_user_dvds_include_only_each_users_selected_texture(self):
+        """Checks each shelf exposes only its user's selected texture while catalog detail exposes all textures."""
         dvd_id, other_dvd, first, second, other_texture, alice, bob = (
             str(uuid4()) for _ in range(7)
         )

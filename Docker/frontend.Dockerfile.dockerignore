@@ -1,0 +1,12 @@
+**
+!VirtualShelfWebPage/
+!VirtualShelfWebPage/package.json
+!VirtualShelfWebPage/package-lock.json
+!VirtualShelfWebPage/index.html
+!VirtualShelfWebPage/vite.config.js
+!VirtualShelfWebPage/src/
+!VirtualShelfWebPage/src/**
+!VirtualShelfWebPage/public/
+!VirtualShelfWebPage/public/**
+!Docker/
+!Docker/nginx.conf

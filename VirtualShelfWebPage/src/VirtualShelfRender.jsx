@@ -31,23 +31,12 @@ function VirtualShelfRender({ dvds, setDvds, shelfData, pulledOutDVDId, setPulle
     const bounds = shelfScrollBounds(viewport.width, viewport.height, shelfData);
     const progress = bounds.scrollHeight > 0 ? Math.min(scrollTop / bounds.scrollHeight, 1) : 0;
     const cameraY = bounds.top + (bounds.bottom - bounds.top) * progress;
-    /*
-    //helper func stuff, used for debug, displays light in render
-  const directionalLightRef = useRef()
-  useHelper(directionalLightRef, DirectionalLightHelper, 0.5, "black" )
-  add ref={directionalLightRef} to directionalLight later
-
-    */
     
     return(
         <div className="shelf-scroll" ref={scrollRef} onScroll={event => setScrollTop(event.currentTarget.scrollTop)} tabIndex={0} role="region" aria-label="Scroll through DVD shelves">
         <div className="shelf-canvas">
-        <Canvas camera={{ 
-                        position: [0, 0, 30],
-                        fov: 50,
-                        near: 0.1, //clipping
-                        far: 1000
-                        }}>
+        <Canvas>
+
             <FitShelfCamera shelfData={shelfData} cameraY={cameraY} />
             <directionalLight position={[0, 6, 0]}/>
             <ambientLight intensity={0.9}/>

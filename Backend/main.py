@@ -6,6 +6,7 @@ from database import create_database_engine
 from routes.dvd_routes import router as dvd_router
 from routes.texture_routes import router as texture_router
 from routes.account_routes import router as account_router
+from routes.demo_routes import router as demo_router
 
 
 @asynccontextmanager
@@ -40,6 +41,7 @@ app.include_router(dvd_router, prefix="/api/dvds", tags=["DVDs"])
 # Include textures routers
 app.include_router(texture_router, prefix="/api/textures", tags=["Textures"])
 app.include_router(account_router, prefix="/api/accounts", tags=["Accounts"])
+app.include_router(demo_router, prefix="/api/demo", tags=["Demo"])
 
 @app.get("/")
 def read_root():

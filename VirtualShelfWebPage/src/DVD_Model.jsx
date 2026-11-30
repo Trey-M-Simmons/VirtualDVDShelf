@@ -21,6 +21,7 @@ function DVD_Model({Dvd_Data, pulledOutDVDId, setPulledOutDVDId, onDVDClick}){
 
     //list of animations for the DVD to do
     const [pendingAnimations, setAnimation] = useState(Dvd_Data.animations || []);
+    const completedAnimationRef = useRef(null); //last animation that finished but may not be removed from state yet
     const animationElapsedRef = useRef(0);//keeps track of how much time has elapsed for the current animation, helps with smooth transitions.
     
     //adder funcs
@@ -38,7 +39,6 @@ function DVD_Model({Dvd_Data, pulledOutDVDId, setPulledOutDVDId, onDVDClick}){
         rotationRef.current.deltaX = 0;
         rotationRef.current.deltaY = 0;
     }
-
 
     // used to "pop" the dvd out of the shelf
     const [isHovered, setIsHovered] = useState(false);
@@ -73,7 +73,7 @@ function DVD_Model({Dvd_Data, pulledOutDVDId, setPulledOutDVDId, onDVDClick}){
             });
         }
         //play the closing animation(just the opening animation in reverse)
-        else if(!toBeOpen && isOpen && pulledOut.current){
+        else if(!toBeOpen && isOpen){
             setIsOpen(false);
             const clips = Object.values(actions)
                 .filter(Boolean)
@@ -109,7 +109,10 @@ function DVD_Model({Dvd_Data, pulledOutDVDId, setPulledOutDVDId, onDVDClick}){
     else if (pulledOut.current) { // NOTE: if this DVD was previously pulled out, it will remain marked as pulled out until pushed back in.
         pulledOut.current = false; 
         setAnimation([]);//clear current animations 
+        animationElapsedRef.current = 0;
         addAnimations(getPushedInAnimations())
+        //close dvd if open
+        if (isOpen) setToBeOpen(false);
     }
 
     const rotationRef = useRef({angleX: 0, angleY: 0, deltaX: 0, deltaY: 0}); //keeps track of the current rotation state of the DVD
@@ -130,7 +133,7 @@ function DVD_Model({Dvd_Data, pulledOutDVDId, setPulledOutDVDId, onDVDClick}){
         desc: 'pulledOutFinish',
         from: {x: Dvd_Data.posX, y: Dvd_Data.posY, z: Dvd_Data.posZ + 5},
         fromRot: {rotX: 0, rotY: 0, rotZ: 0},
-        to: {x: 0, y: Dvd_Data.posY, z: Dvd_Data.posZ + 10},
+        to: {x: 0, y: Dvd_Data.posY, z: Dvd_Data.posZ + 6},
         toRot: {rotX: 0, rotY: 0, rotZ: 0},
         speed: 5.0
     }];
@@ -140,7 +143,7 @@ function DVD_Model({Dvd_Data, pulledOutDVDId, setPulledOutDVDId, onDVDClick}){
         return [{   
             type: 'move',
             desc: 'pushedIn',
-            from: {x: 0, y: Dvd_Data.posY, z: Dvd_Data.posZ + 10},
+            from: {x: 0, y: Dvd_Data.posY, z: Dvd_Data.posZ + 6},
             fromRot: {rotX: DvdRef.current.rotation.x, rotY: DvdRef.current.rotation.y, rotZ: DvdRef.current.rotation.z},
             to: {x: Dvd_Data.posX, y: Dvd_Data.posY, z: Dvd_Data.posZ + 5},
             toRot: {rotX: 0, rotY: 0, rotZ: 0},
@@ -157,7 +160,7 @@ function DVD_Model({Dvd_Data, pulledOutDVDId, setPulledOutDVDId, onDVDClick}){
         }];
     }
 
-    //rotateds the dvd in place from its current rotation to the target rotation
+    //rotates the dvd in place from its current rotation to the target rotation
     function getRotateToAnimation(targetRotX, targetRotY, targetRotZ) {
         return {
             type: 'move',
@@ -179,6 +182,9 @@ function DVD_Model({Dvd_Data, pulledOutDVDId, setPulledOutDVDId, onDVDClick}){
         //if there are animations/set an animation
         if (pendingAnimations && pendingAnimations.length > 0) { 
            anim = pendingAnimations[0];
+           //a finished animation stays in state until React re-renders; do not replay it on frames in between,
+           //otherwise the DVD is moved back to the start of its last animation
+           if (anim === completedAnimationRef.current) return;
         }
         //used for user rotation of DVD - pauses all other animations when rotating
         else if(pulledOut.current && rotateDVD) {
@@ -207,6 +213,7 @@ function DVD_Model({Dvd_Data, pulledOutDVDId, setPulledOutDVDId, onDVDClick}){
             return;
         }
         else {
+            //pop in/out animation
             const targetZ = Dvd_Data.posZ + (isHovered ? 1 : 0);
             const distance = targetZ - DvdRef.current.position.z;
             const step = (isHovered ? 3 : 1.5) * delta;
@@ -265,6 +272,7 @@ function DVD_Model({Dvd_Data, pulledOutDVDId, setPulledOutDVDId, onDVDClick}){
             //snap to the final position
             DvdRef.current.position.set(anim.to.x, anim.to.y, anim.to.z);
             DvdRef.current.rotation.set(anim.toRot.rotX, anim.toRot.rotY, anim.toRot.rotZ);
+            completedAnimationRef.current = anim;//make sure that this animation can't be restarted in the next frame
 
             if(anim.desc === 'pulledOutFinish'){
                 animationElapsedRef.current = 0;
@@ -279,7 +287,7 @@ function DVD_Model({Dvd_Data, pulledOutDVDId, setPulledOutDVDId, onDVDClick}){
                 return;
             }
 
-            //used for animations that do not require a work on finish
+            //used for animations that do not require any work on finish
             //remove the completed animation
             setAnimation(prev => prev.slice(1));
             animationElapsedRef.current = 0;
@@ -288,13 +296,13 @@ function DVD_Model({Dvd_Data, pulledOutDVDId, setPulledOutDVDId, onDVDClick}){
         
     });
 
-    const scale = 2.8; //debug
-
+    const decalScale = 2.8;
+    const dvdScale = 0.36;
     return(
 
         <group ref={DvdRef}  
                 dispose={null} 
-                scale={.37} 
+                scale={dvdScale} 
                 position={[Dvd_Data.posX, Dvd_Data.posY, Dvd_Data.posZ]} 
 
                 onPointerOver={(event) => {
@@ -311,6 +319,8 @@ function DVD_Model({Dvd_Data, pulledOutDVDId, setPulledOutDVDId, onDVDClick}){
 
                 onClick={(event) => {
                                     event.stopPropagation();
+                                    //ignore the click fired at the end of a drag (event.delta is pixels moved since pointer down)
+                                    if (event.delta > 5) return;
                                     //keep track of the last dvd to be clicked, this is used for showing dvd details and is seperate 
                                     // from pulled out since the dvd could be clicked to be pushed back in.
                                     onDVDClick(Dvd_Data.id);
@@ -325,6 +335,9 @@ function DVD_Model({Dvd_Data, pulledOutDVDId, setPulledOutDVDId, onDVDClick}){
                                     //if a second click doesnt happen in 200ms, do click
                                     clickTimeoutRef.current = setTimeout(() => {
                                         clickTimeoutRef.current = null;
+                                        //stop "pop out" animations from interfering with pull out/push in animations
+                                        setIsHovered(false);
+
                                         if (pulledOut.current) {
                                             //if the DVD is open, close it first before pushing back in
                                             if(isOpen){
@@ -385,7 +398,7 @@ function DVD_Model({Dvd_Data, pulledOutDVDId, setPulledOutDVDId, onDVDClick}){
                     <Decal
                         position={[0, 0, 7]}
                         rotation={[-.5 * Math.PI, 0, -.5 * Math.PI]}
-                        scale={[5.32 * scale , 7.48 * scale, 1]}>
+                        scale={[5.32 * decalScale , 7.50 * decalScale, 1]}>
                         
                         <meshBasicMaterial
                             map={Dvd_Data.outerFrontFaceText ?? null}
@@ -399,17 +412,16 @@ function DVD_Model({Dvd_Data, pulledOutDVDId, setPulledOutDVDId, onDVDClick}){
                 </mesh>
                 <mesh name="connector_outer_face" geometry={nodes.connector_outer_face.geometry}  position={[-0.007, 0.092, -6.745]} rotation={[0.031, 0, 0.001]}>
                     <Decal
-                        position={[0, 1, 0]}
-                        rotation={[.5 * Math.PI, 0, -.5 * Math.PI]}
-                        scale={[.55 * scale , 7.48 * scale, 1]}
-                        debug>
+                        position={[-.15, .8, 0]}
+                        rotation={[Math.PI, 0, -.5 * Math.PI]}
+                        scale={[.64 * decalScale , 7.50 * decalScale, 1]}>
                         
                         <meshBasicMaterial
                             map={Dvd_Data.spineText ?? null}
                             onUpdate={updateTextureMaterial}
                             transparent={true}
                             polygonOffset
-                            polygonOffsetFactor={-1}/>
+                            polygonOffsetFactor={-4}/>
                         
                     </Decal>
                 </mesh>
@@ -417,9 +429,10 @@ function DVD_Model({Dvd_Data, pulledOutDVDId, setPulledOutDVDId, onDVDClick}){
             </mesh>
             <mesh name="back_side_outer_face" geometry={nodes.back_side_outer_face.geometry} position={[-0.981, 0.234, 0.364]} rotation={[1.572, -0.001, -2.397]} >
                 <Decal
-                    position={[0, 0, 0]}
+                    position={[-.19, 0, 0]}
                     rotation={[.5 * Math.PI, 0, -.5 * Math.PI]}
-                    scale={[5.32 * scale , 7.48 * scale, 1]}>
+                    scale={[5.32 * decalScale , 7.50 * decalScale, 1]}
+                    debug={true}>
                         
                     <meshBasicMaterial
                         map={Dvd_Data.outerBackFaceText ?? null}
@@ -436,57 +449,3 @@ function DVD_Model({Dvd_Data, pulledOutDVDId, setPulledOutDVDId, onDVDClick}){
 }
 useGLTF.preload(gltfDirect);
 export default DVD_Model;
-
-        {/*
-        <mesh 
-            ref={DvdRef} 
-            position={[Dvd_Data.posX, Dvd_Data.posY, Dvd_Data.posZ]}
-            onPointerOver={(event) => {
-                                        event.stopPropagation();
-                                        if (!pulledOut) {
-                                            setPoppedOut(true);
-                                            setIsHovered(true);
-                                        }
-                                    }}
-
-            onPointerOut={(event) =>  { 
-                                        event.stopPropagation();
-                                        if (!pulledOut) {
-                                            setIsHovered(false);
-                                        }
-                                    }}
-
-            onClick={(event) => {
-                                event.stopPropagation();
-                                if (pulledOut) {
-                                    setPulledOutDVDId(null);
-                                    setRotateDVD(false);
-                                    addAnimations(getPushedInAnimations());
-                                } else {
-                                    setPulledOutDVDId(Dvd_Data.id);
-                                    addAnimations(pulledOutAnimations);
-                                }
-                            }}
-            
-            onPointerDown={(event) => ( event.stopPropagation(),
-                                        setRotateDVD(true), 
-                                        event.target.setPointerCapture(event.pointerId))}
-            
-            onPointerUp={(event) => ( event.stopPropagation(),
-                                      setRotateDVD(false),
-                                      event.target.releasePointerCapture(event.pointerId))}
-            
-            onPointerMove={(event) => {
-                                    event.stopPropagation();
-                                    if(rotateDVD){
-                                        rotationRef.current.deltaX += event.movementX;
-                                        rotationRef.current.deltaY += event.movementY;
-                                    }
-            }}
-            >
-
-*/}
-            {/* DVD case measured in inches: width x height x depth 
-            <boxGeometry args={[.55, 7.48, 5.31]}/>
-            <meshStandardMaterial color={"white"}/>
-        </mesh>*/}

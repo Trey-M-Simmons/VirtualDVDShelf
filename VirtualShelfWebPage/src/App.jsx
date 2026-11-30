@@ -10,7 +10,7 @@ import { useLoader } from '@react-three/fiber';
 import {TextureLoader} from 'three';
 //import './App.css'
 
-const baseURL = "http://127.0.0.1:8000";
+const baseURL = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8000";
 
 //const shelfData = {numOfShelves: 3, depth: 6, height: 8.25, width: 24.50, thin: 0.5 };
 //converts API response to DVD object used in the frontend
@@ -71,7 +71,7 @@ function App() {
     let newDvdList = [...DvdList];
     let X = -shelf.width/2 + shelf.thin + 0.25;
     //initial Y offset to place the DVDs on the actual shelf
-    let Y = -.25;
+    let Y = -.27;//used to adjust how "high" dvds are placed above a shelf
     let Z = 0;
 
     for (let i = 0; i < newDvdList.length; i++) {
@@ -138,6 +138,35 @@ function App() {
     setShelfRefresh(value => value + 1);
   }
 
+  //updated DVD details for a DVD in the users shelf 
+  function handleDVDUpdated(updated, requestedUser, generation) {
+    //do not re-load dvds in the canvas if the account has changed
+    if (currentAccount.current.generation !== generation) {
+      setOperationNotice(`"${updated.title}" was updated for ${requestedUser}'s shelf after switching accounts. DVD details are shared.`);
+      shelfRequest.current?.abort();
+      setShelfRefresh(value => value + 1);
+      return;
+    }
+    shelfRequest.current?.abort();//abort ongoing shelf request to avoid race conditions
+    //update the DVD in the local state
+    setDvds(oldDVDs => oldDVDs.map(dvd => {
+      if (dvd.id !== updated.dvd_id) return dvd;
+      const sameTexture = dvd.textureSetId === updated.texture_set_ids[0];
+      return {
+        ...dvd,
+        title: updated.title,
+        actors: updated.actors,
+        directors: updated.directors,
+        desc: updated.description,
+        textureSetId: updated.texture_set_ids[0],
+        outerFrontFaceText: sameTexture ? dvd.outerFrontFaceText : null,
+        outerBackFaceText: sameTexture ? dvd.outerBackFaceText : null,
+        spineText: sameTexture ? dvd.spineText : null,
+      };
+    }));
+    setShelfRefresh(value => value + 1);//this also re-triggers fetching the shelf data
+  }
+
   //handles errors for operations that were initiated on a previous account
   function handlePreviousAccountError(error, requestedUser, generation) {
     if (currentAccount.current.generation !== generation) {
@@ -165,7 +194,7 @@ function App() {
   }, [userName, shelfRefresh]);
 
   //keeps track of the size, shape, and number of the shelfs
-  const [shelf, setShelf] = useState({numOfShelves: 3, depth: 6, height: 8.25, width: 24.50, thin: 0.5 });
+  const [shelf, setShelf] = useState({numOfShelves: 3, depth: 6, height: 8.35, width: 24.60, thin: 0.5 });
   const [pulledOutDVDId, setPulledOutDVDId] = useState(null); //what DVD is currently pulled out
   const [lastClickedDVDId, setLastClickedDVDId] = useState(null);
   const [openMenu, setOpenMenu] = useState(null);
@@ -185,6 +214,15 @@ function App() {
     setPulledOutDVDId(null);
     setShelfError('');
     setAccount(nextAccount);
+  }
+
+  function handleDemoSeeded(username) {
+    if (currentAccount.current.username === username) {
+      shelfRequest.current?.abort();
+      setShelfRefresh(value => value + 1);
+    } else {
+      selectAccount(username);
+    }
   }
 
   /*************** Begin loading DVD textures *********/
@@ -276,9 +314,24 @@ function App() {
 
   return (
     <div className="shelf-app">
-      <AccountMenu baseURL={baseURL} userName={userName} onSelect={selectAccount} open={openMenu === 'account'} setOpen={open => setOpenMenu(open ? 'account' : null)} />
-      <AddDVDMenu key={userName} baseURL={baseURL} userName={userName} onAdded={dvd => handleDVDAdded(dvd, userName, account.generation)} onRemoved={id => handleDVDRemoved(id, userName, account.generation)} onOperationError={error => handlePreviousAccountError(error, userName, account.generation)} selectedDVD={dvds.find(dvd => dvd.id === lastClickedDVDId)} open={openMenu === 'add'} setOpen={open => setOpenMenu(open ? 'add' : null)} />
-      <DVDInfoMenu dvd={dvds.find(dvd => dvd.id === lastClickedDVDId)} open={openMenu === 'info'} setOpen={open => setOpenMenu(open ? 'info' : null)} />
+      <AccountMenu baseURL={baseURL} 
+                   userName={userName} 
+                   onSelect={selectAccount} 
+                   onDemoSeeded={handleDemoSeeded} 
+                   open={openMenu === 'account'} 
+                   setOpen={open => setOpenMenu(open ? 'account' : null)} />
+
+      <AddDVDMenu key={userName} baseURL={baseURL} userName={userName} 
+                  onAdded={dvd => handleDVDAdded(dvd, userName, account.generation)} 
+                  onRemoved={id => handleDVDRemoved(id, userName, account.generation)} 
+                  onUpdated={dvd => handleDVDUpdated(dvd, userName, account.generation)} 
+                  onOperationError={error => handlePreviousAccountError(error, userName, account.generation)} 
+                  selectedDVD={dvds.find(dvd => dvd.id === lastClickedDVDId)} open={openMenu === 'add'} 
+                  setOpen={open => setOpenMenu(open ? 'add' : null)} />
+                  
+      <DVDInfoMenu dvd={dvds.find(dvd => dvd.id === lastClickedDVDId)} 
+                  open={openMenu === 'info'} 
+                  setOpen={open => setOpenMenu(open ? 'info' : null)} />
            {operationNotice && <div role="status">{operationNotice} <button type="button" onClick={() => setOperationNotice('')}>Dismiss</button></div>}
       {/* If there was an issue loading the shelf/DVDS, show an alert to allow retry */}
       {shelfError && (

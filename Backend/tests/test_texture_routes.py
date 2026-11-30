@@ -67,6 +67,7 @@ class TextureRoutesTests(unittest.TestCase):
         return asyncio.run(request(f"/api/textures/{self.texture_id}{suffix}"))
 
     def test_texture_set_returns_image_urls_and_binds_uuid(self):
+        """Checks texture-set metadata returns local API URLs, preserves external URLs, and binds the UUID in SQL."""
         status, _, body = self.get()
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body), {
@@ -80,6 +81,7 @@ class TextureRoutesTests(unittest.TestCase):
         self.assertEqual(parameters, {"texture_set_id": self.texture_id})
 
     def test_local_faces_return_image_bytes(self):
+        """Verifies local front and back image paths return the stored bytes with the correct image content type."""
         for face in ("front_face", "back_face"):
             with self.subTest(face=face):
                 status, headers, body = self.get(f"/{face}")
@@ -88,11 +90,13 @@ class TextureRoutesTests(unittest.TestCase):
                 self.assertEqual(body, self.image)
 
     def test_external_face_redirects(self):
+        """Checks an externally hosted face redirects to its configured URL rather than being read locally."""
         status, headers, _ = self.get("/spine")
         self.assertEqual(status, 307)
         self.assertEqual(headers[b"location"], b"https://example.com/spine.png")
 
     def test_missing_and_invalid_values(self):
+        """Distinguishes missing texture sets from invalid UUIDs and unsupported face names."""
         self.connection.execute.return_value.mappings.return_value.one_or_none.return_value = None
         self.assertEqual(self.get()[0], 404)
         self.assertEqual(self.get("/front_face")[0], 404)
@@ -100,6 +104,7 @@ class TextureRoutesTests(unittest.TestCase):
         self.assertEqual(self.get("/unknown")[0], 422)
 
     def test_missing_file_and_paths_outside_texture_directory(self):
+        """Checks absent local files return not found and traversal or absolute paths are rejected."""
         self.row["front_face"] = "missing.png"
         self.assertEqual(self.get("/front_face")[0], 404)
         for path in ("../outside.png", "/etc/passwd"):
@@ -109,6 +114,7 @@ class TextureRoutesTests(unittest.TestCase):
                     self.assertEqual(self.get("/front_face")[0], 500)
 
     def test_symlink_cannot_escape_texture_directory(self):
+        """Ensures a symlink inside the texture directory cannot expose a file outside that directory."""
         outside = self.texture_dir.parent / "outside.png"
         (self.texture_dir / "outside-link").symlink_to(outside)
         self.row["front_face"] = "outside-link"
@@ -116,6 +122,7 @@ class TextureRoutesTests(unittest.TestCase):
             self.assertEqual(self.get("/front_face")[0], 500)
 
     def test_database_errors_are_not_hidden(self):
+        """Verifies database failures propagate instead of being mistaken for missing texture data."""
         self.connection.execute.side_effect = RuntimeError("database unavailable")
         with self.assertRaisesRegex(RuntimeError, "database unavailable"):
             self.get()
