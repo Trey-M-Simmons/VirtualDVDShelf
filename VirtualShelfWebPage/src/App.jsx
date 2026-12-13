@@ -97,7 +97,7 @@ function App() {
 
   //is used for getting the correct user's DVDs from the API
   //generation is used to keep track of how many times the account has changed, to prevent handling stale responses(add/remove dvds) from previous accounts. 
-  const [account, setAccount] = useState({ username: "testuser", generation: 0 });
+  const [account, setAccount] = useState({ username: "demoUser", generation: 0 });
   const userName = account.username;
   const currentAccount = useRef(account);
   //used to display operations that have finished on an previous account

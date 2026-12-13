@@ -1,22 +1,65 @@
 # VirtualDVDShelf
-This is for my class Software Practicum 52520. This is a web based app that allows users to view a 3D version of  physical DVD's. It functions as both a personal collection database and a way to view older media without needing to own it. 
+This is for my class Software Practicum 52520. This is a web based app that allows users to view a 3D version of  physical DVD's. It functions as a personal collection database. 
 
 ## Run with Docker Compose
 
 Install Docker and Docker Compose, then create a `.env` file in the `Docker`
-folder containing a strong PostgreSQL password:
+folder. Their is a `Template.env` that you can simply re-name to `.env` for 
+a quick start up.
+
+Some of the environment variables:
 
 ```text
 POSTGRES_PASSWORD=your-local-password
+VITE_API_BASE_URL=http://127.0.0.1:8000
+ENABLE_DEMO_SEED=1
 ```
-
-The file is ignored by Git. If you already used the database-only Compose setup,
-copy `Backend/DB/.env` to `Docker/.env` so the existing password is retained.
-From the `Docker` folder, run:
+POSTGRES_PASSWORD is the password used for the database.
+VITE_API_BASE_URL is where the API is served.
+ENABLE_DEMO_SEED=1 allows the API to seed the database with demo data on user request. 
 
 ```bash
 docker compose up --build -d
 ```
+Once you have the docker containers running, open http://localhost:8080 in a browser.
+This will open up the 3D shelf, if this is the first time that you have run the container 
+or if you have not seeded Demo data, then you will see an error about an account not existing
+at the top of the screen. This is by design since in later implementations you won't be able 
+to get to this screen without signing in. To move forward you need to either create an account 
+or seed the database with demo data.
+
+To seed with demo data: Click on the account bubble menu in the top right corner. Then you will 
+see a **Populate demo data** button, click it. This will populate the database with DVDs and a demoUser 
+account (this will also automatically switch to said account).
+
+To create your own account: Click on the account bubble menu and enter a username! After this use
+the "+" bubble menu to add dvds to the database manually.
+
+Once finished run `docker compose down` to shut down the containers.
+
+## Run Backend Tests
+
+To run the tests from `Backend/`, first create and source a venv using the requirements.txt 
+in `Backend/`.
+On Windows:
+```bash
+python -m venv .venv &&
+.venv\Scripts\activate.bat &&
+pip install -r requirements.txt
+```
+On Linux:
+```bash
+python3 -m venv .venv &&
+source .venv/bin/activate &&
+pip install -r requirements.txt
+```
+
+Then run `python -m unittest discover -s tests`. To include the database integration 
+tests, start PostgreSQL and run `RUN_DATABASE_TESTS=1 RUN_DEMO_SNAPSHOT_TESTS=1 python -m unittest discover -s tests`. 
+The configured database user must have permission to create schemas. The tests create and
+remove an isolated schema and do not modify application data.
+
+## Backend Notes
 
 Open http://localhost:8080. The frontend proxies `/api/` requests to the API;
 the API is also available locally at http://localhost:8000/docs. A fresh
@@ -26,8 +69,7 @@ untrusted networks.
 
 Optional values in `.env` are `FRONTEND_PORT` (default 8080), `API_PORT`
 (default 8000), and `POSTGRES_PORT` (default 5432). The API and database ports
-are bound to localhost. The database uses the same Compose project and volume
-as the previous database-only configuration. Database data persists in the
+are bound to localhost. Database data persists in the
 `postgres_data` volume, while texture files and uploads persist in
 `Backend/textures/`. Back up both together. The schema is applied only when
 the database volume is first initialized; changing the password later does not
@@ -41,14 +83,10 @@ is needed.
 
 ## Demo database
 
-The local, Git-ignored `Backend/demo_data/` snapshot contains 12 DVDs from the
-current database and 60 placeholder DVDs (73 texture sets in total), excluding
-the `Example` and `Sample Movie` test entries. The placeholders reuse randomly
-mixed front, back, and spine images from the existing snapshot. It contains no
-account records. Keep this directory
-and its images together: it is not included in Git or the container image. To
-use the demo on another machine, copy the directory there separately, provided
-you have the rights to share its contents.
+The `Backend/demo_data/` snapshot contains 12 DVDs from the
+current database and 60 placeholder DVDs (73 texture sets in total).
+The placeholders reuse randomly mixed front, back, and spine images from the
+existing snapshot. It contains no account records. 
 
 To enable the endpoint with Docker Compose, add `ENABLE_DEMO_SEED=1` to
 `Docker/.env` and run `docker compose up --build -d` from `Docker/`. Open the
@@ -60,25 +98,3 @@ Alternatively, call the API directly:
 ```bash
 curl -X POST http://localhost:8000/api/demo/seed
 ```
-
-When calling the API directly, select `demoUser` in the account menu. The response reports the snapshot DVD
-count and how many were added to its shelf. Repeating the request is safe: it
-adds missing snapshot DVDs and texture sets, preserves existing DVD details and
-existing shelf selections, and does not change other accounts. DVDs added
-outside the snapshot are not automatically added to `demoUser`. Missing or
-invalid snapshot files cause an error rather than a partial import.
-
-The endpoint is disabled by default (404); set `ENABLE_DEMO_SEED=0` and
-recreate the API container after seeding. The API has no authentication, so
-only enable it in a trusted environment. The snapshot remains necessary for
-serving the demo textures after seeding. If running the API directly, set
-`ENABLE_DEMO_SEED=1` in its environment before starting it.
-
-## Editing DVDs
-
-Click a DVD on the shelf, open the `+` menu, and choose **Edit a DVD**.
-You can change its title, actors, directors, and description, choose an
-existing texture set, or upload replacement front, back, and spine images.
-Details are shared by all accounts using that DVD. The selected textures
-change only for the current account; uploading any replacements creates a new
-texture set and keeps the selected set's other sides.

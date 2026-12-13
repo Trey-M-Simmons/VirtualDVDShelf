@@ -322,6 +322,14 @@ def get_dvd(dvd_id: UUID, connection: Connection = Depends(get_connection)):
 
 @router.get("/user/{username}", response_model=list[DVDResponse])
 def get_user_dvds(username: str, connection: Connection = Depends(get_connection)):
+    #check if the user exists
+    user_id = connection.execute(
+        text("SELECT user_id FROM accounts WHERE username = :username"),
+        {"username": username},
+    ).scalar_one_or_none()
+    if user_id is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    #if the user exists, fetch their DVDs
     rows = connection.execute(
         text(ACCOUNTS_DVD_SELECT),
         {"username": username},

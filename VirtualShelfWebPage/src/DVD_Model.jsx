@@ -216,7 +216,7 @@ function DVD_Model({Dvd_Data, pulledOutDVDId, setPulledOutDVDId, onDVDClick}){
             //pop in/out animation
             const targetZ = Dvd_Data.posZ + (isHovered ? 1 : 0);
             const distance = targetZ - DvdRef.current.position.z;
-            const step = (isHovered ? 3 : 1.5) * delta;
+            const step = (isHovered ? 4 : 1.5) * delta;//pop out speed : pop in speed
             DvdRef.current.position.z += Math.sign(distance) * Math.min(Math.abs(distance), step);
             return;
         }
@@ -225,7 +225,9 @@ function DVD_Model({Dvd_Data, pulledOutDVDId, setPulledOutDVDId, onDVDClick}){
 
         //used for simple linear and rotational animations
         if(anim && anim.type === 'move') {
+            //amount of the animation that has elapsed so far, (including current frame)
             animationElapsedRef.current += delta * anim.speed;
+            //Note: delta is the difference between the current frame time and the previous frame time
             
             const distance = Math.sqrt(
                 Math.pow(anim.to.x - anim.from.x, 2) +
@@ -250,6 +252,9 @@ function DVD_Model({Dvd_Data, pulledOutDVDId, setPulledOutDVDId, onDVDClick}){
             const rotDistance = Math.abs(xRotDiff) + Math.abs(yRotDiff) + Math.abs(zRotDiff);
 
             const duration = distance + rotDistance > 0 ? distance + rotDistance : 1;
+            //Makes sure that the amount of animation progress is correctly calculated based 
+            // on both translation and rotation distances and never exceed 1
+            //exceeding one will cause the animation to overshoot the target position and rotation
             progress = Math.min(animationElapsedRef.current / (duration + rotDistance), 1);
 
             //animate
@@ -431,8 +436,7 @@ function DVD_Model({Dvd_Data, pulledOutDVDId, setPulledOutDVDId, onDVDClick}){
                 <Decal
                     position={[-.19, 0, 0]}
                     rotation={[.5 * Math.PI, 0, -.5 * Math.PI]}
-                    scale={[5.32 * decalScale , 7.50 * decalScale, 1]}
-                    debug={true}>
+                    scale={[5.32 * decalScale , 7.50 * decalScale, 1]}>
                         
                     <meshBasicMaterial
                         map={Dvd_Data.outerBackFaceText ?? null}

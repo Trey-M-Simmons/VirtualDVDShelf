@@ -56,8 +56,8 @@ class DemoRoutesTests(unittest.TestCase):
     def setUp(self):
         #clear the dvds and accounts tables before each test to ensure a clean state
         with self.engine.begin() as connection:
-            connection.execute(text("DELETE * FROM dvds"))#clear dvds table
-            connection.execute(text("DELETE * FROM accounts"))#clear accounts table
+            connection.execute(text("DELETE FROM dvds"))#clear dvds table
+            connection.execute(text("DELETE FROM accounts"))#clear accounts table
         #set up temporary directories for snapshot and textures
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)#rm temporary directory after test
@@ -110,17 +110,20 @@ class DemoRoutesTests(unittest.TestCase):
     def test_seed_is_idempotent_and_serves_every_texture(self):
         """Checks the snapshot creates the demo shelf once and all imported texture faces remain servable."""
         #test basic seed api response
+        #basic seed api call returns a 200 status and the expected response body
         self.assertEqual(self.seed(), (200, {
             "username": "demoUser", "snapshot_dvds": 2, "added_to_shelf": 2,
         }))
         #subsequent seed should not add any new DVDs to the shelf
         self.assertEqual(self.seed()[1]["added_to_shelf"], 0)
         #fetch the user's shelf and verify the DVDs are present
+        #demo user's shelf should contain the expected DVDs
         status, shelf = asyncio.run(request("/api/dvds/user/demoUser"))#fetch the demo user's shelf
         self.assertEqual(status, 200)#ensure the request was successful
         self.assertEqual([dvd["title"] for dvd in shelf], ["First", "Second"])#verify the correct dvds are on the demoUsers shelf
         #fetch all dvds and verify their texture sets
         status, all_dvds = asyncio.run(request("/api/dvds/"))
+        #Seeding demo should populate the database with all snapshot DVDs and all of their textures.
         self.assertEqual(status, 200)#ensure the request was successful
         self.assertEqual(sorted(len(dvd["texture_set_ids"]) for dvd in all_dvds), [1, 2])#verify the correct number of texture sets per dvd
 
@@ -156,10 +159,12 @@ class DemoRoutesTests(unittest.TestCase):
             ), {"texture": existing_texture, "dvd": dvd_id})
         #verify that seeding did not overwrite existing dvds
         #NOTE: This test added a dvd with the title "first", and this test module seeds the database with a dvd with the same title, so we should only see one new dvd
+        #Seeding should not duplicate existing DVDs
         self.assertEqual(self.seed()[1]["added_to_shelf"], 1)
         #get test user shelves
         _, demo_shelf = asyncio.run(request("/api/dvds/user/demoUser"))
         _, alice_shelf = asyncio.run(request("/api/dvds/user/alice"))
+        #Seeding should not overwrite existing DVDs
         self.assertEqual(demo_shelf[0]["description"], "Existing") #verify that the desc of the "first" dvd has not been changed by seeding
         #verify that the texture set for "first" is unchanged for both users
         self.assertEqual(demo_shelf[0]["texture_set_ids"], [str(existing_texture)]) 
@@ -238,7 +243,7 @@ class DemoRoutesTests(unittest.TestCase):
             snapshot = json.loads((root / "snapshot.json").read_text())
             expected_titles = {dvd["title"] for dvd in snapshot["dvds"]}
             self.assertEqual(len(expected_titles), 72)
-            self.assertTrue({"Example", "Sample Movie"}.isdisjoint(expected_titles))
+            self.assertTrue({"Example", "Sample Movie"}.isdisjoint(expected_titles))#this line should be removed soon
             placeholders = {
                 dvd["title"]: dvd for dvd in snapshot["dvds"]
                 if dvd["title"].startswith("demo_title_")

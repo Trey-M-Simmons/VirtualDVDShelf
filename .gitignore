@@ -4,7 +4,7 @@ backendInitializeNotes.txt
 personalNotes.txt
 /Backend/textures/uploads/
 /Backend/textures/
-/Backend/demo_data/
+#/Backend/demo_data/
 #exclude front.backend specific README files from git
 /Backend/README.md
 /VirtualShelfWebPage/README.md

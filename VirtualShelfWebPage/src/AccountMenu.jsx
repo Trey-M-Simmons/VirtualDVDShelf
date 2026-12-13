@@ -81,10 +81,10 @@ function AccountMenu({ baseURL, userName, onSelect, onDemoSeeded, open, setOpen 
         throw new Error(typeof body?.detail === 'string' ? body.detail : `Request failed (${response.status}).`)
       }
       const account = await response.json()
-      //update accounts state with the newly created account, find all accounts that are not the 
+      //update accounts state with the newly created account, ensuring no new account duplicates
       setAccounts(previous => [...previous.filter(item => item.username !== account.username), account])
       if (loadError) setReload(value => value + 1)
-      onSelect(account.username)
+      onSelect(account.username)//select the newly created account 
       setNewUsername('')
       setSuccess(`Created and selected "${account.username}".`)
     } catch (requestError) {
@@ -95,8 +95,9 @@ function AccountMenu({ baseURL, userName, onSelect, onDemoSeeded, open, setOpen 
       setCreating(false)
     }
   }
-
+  //
   async function seedDemo() {
+    //if a demo is already being seeded, do nothing
     if (seedingRef.current || creatingRef.current) return
     seedingRef.current = true
     setSeeding(true)
@@ -104,6 +105,7 @@ function AccountMenu({ baseURL, userName, onSelect, onDemoSeeded, open, setOpen 
     setDemoSuccess('')
     setError('')
     setSuccess('')
+    //send request to seed demo data
     try {
       const response = await fetch(`${baseURL}/api/demo/seed`, { method: 'POST' })
       if (!response.ok) {
@@ -114,6 +116,7 @@ function AccountMenu({ baseURL, userName, onSelect, onDemoSeeded, open, setOpen 
         throw new Error(typeof body?.detail === 'string' ? body.detail : `Request failed (${response.status}).`)
       }
       const result = await response.json()
+      //update accounts state with the newly created demoAccount, ensuring no new account duplicates
       setAccounts(previous => [...previous.filter(item => item.username !== result.username), { username: result.username }])
       setReload(value => value + 1)
       onDemoSeeded(result.username)
