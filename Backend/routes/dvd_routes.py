@@ -40,7 +40,7 @@ ACCOUNTS_DVD_SELECT = """
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 NAMES_ADAPTER = TypeAdapter(list[str])
 
-
+#NOTE: remove and update routes are differentiated by HTTP method (DELETE for remove, PATCH for update)
 @router.delete("/user/{username}/{dvd_id}", status_code=204)
 def remove_user_dvd(
     username: str, dvd_id: UUID, connection: Connection = Depends(get_connection)
@@ -58,8 +58,122 @@ def remove_user_dvd(
             raise HTTPException(status_code=404, detail="DVD not found on this shelf")
     return Response(status_code=204)
 
-#user adds a dvd to their account
+# Update a users dvd details and update dvd in DB 
+@router.patch("/user/{username}/{dvd_id}", response_model=DVDResponse)
+def update_user_dvd(
+    username: str,
+    dvd_id: UUID,
+    title: Annotated[str, Form()],
+    actors: Annotated[str, Form()],
+    directors: Annotated[str, Form()],
+    texture_set_id: Annotated[UUID, Form()],
+    description: Annotated[str, Form()] = "",
+    front_face: Annotated[UploadFile | None, File()] = None,
+    back_face: Annotated[UploadFile | None, File()] = None,
+    spine: Annotated[UploadFile | None, File()] = None,
+    connection: Connection = Depends(get_connection),
+):
+    try:
+        #verify that actors and directors are valid JSON arrays of strings
+        actor_names = NAMES_ADAPTER.validate_json(actors)
+        director_names = NAMES_ADAPTER.validate_json(directors)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail="Actors and directors must be JSON arrays of strings") from exc
+    # Ensure username, title, directors, and actor names are not blank
+    if not username.strip() or not title.strip() or any(
+        not name.strip() for name in actor_names + director_names
+    ):
+        raise HTTPException(status_code=422, detail="Username, title and names must not be blank")
+    # pair uploaded files with their corresponding faces, ignoring any that are None
+    uploads = {face: upload for face, upload in {
+        "front_face": front_face, "back_face": back_face, "spine": spine,
+    }.items() if upload is not None}
+    #get all file extensions for uploaded textures
+    extensions = {face: Path(upload.filename or "").suffix.lower() for face, upload in uploads.items()}
 
+    # Ensure that uploaded textures have valid extensions
+    if any(extension not in IMAGE_EXTENSIONS for extension in extensions.values()):
+        raise HTTPException(status_code=422, detail="Textures must be PNG, JPEG, WebP or GIF files")
+
+    directory = None
+    committed = False
+    try:
+        with connection.begin():
+            # Verify that the user owns the DVD before updating
+            owned = connection.execute(
+                text("SELECT ad.dvd_id FROM account_dvds AS ad JOIN accounts AS a ON a.user_id = ad.user_id "
+                     "WHERE a.username = :username AND ad.dvd_id = :dvd_id FOR UPDATE OF ad"),
+                {"username": username, "dvd_id": dvd_id},
+            ).scalar_one_or_none()
+            #if the user does not own the DVD, raise an error
+            if owned is None:
+                raise HTTPException(status_code=404, detail="DVD not found on this shelf")
+            # Verify that the texture set belongs to the DVD before updating
+            texture = connection.execute(
+                text("SELECT front_face, back_face, spine FROM texture_sets "
+                     "WHERE dvd_id = :dvd_id AND texture_set_id = :texture_id FOR KEY SHARE"),
+                {"dvd_id": dvd_id, "texture_id": texture_set_id},
+            ).mappings().one_or_none()
+            if texture is None:
+                raise HTTPException(status_code=404, detail="Texture set not found for this DVD")
+
+            selected_texture_id = texture_set_id
+            # If there are uploaded textures, create a new texture set and save the files
+            if uploads:
+                selected_texture_id = uuid4()
+                # Prepare paths for the new texture set
+                paths = dict(texture)#get existing texture paths for the faces
+                texture_root = texture_routes.TEXTURE_DIRECTORY
+                uploads_directory = texture_root / "uploads"
+                uploads_directory.mkdir(parents=True, exist_ok=True)# create new uploads directory if it doesn't exist
+                # Create a new directory for the uploaded texture set
+                new_directory = uploads_directory / str(selected_texture_id)
+                new_directory.mkdir()
+                directory = new_directory
+
+                #for every uploaded face, save the file to the new directory
+                #NOTE: This replaces only uploaded faces, that way a user has the option to only upload a single face and have the rest replaced with the users previous chosen textures
+                for face, upload in uploads.items():
+                    paths[face] = f"uploads/{selected_texture_id}/{face}{extensions[face]}"
+                    with (texture_root / paths[face]).open("xb") as destination:
+                        shutil.copyfileobj(upload.file, destination)
+                        if destination.tell() == 0:#check if anything was written to the file
+                            raise HTTPException(status_code=422, detail=f"{face} must not be empty")
+                #insert the new texture set into the database
+                connection.execute(
+                    text("INSERT INTO texture_sets (texture_set_id, dvd_id, front_face, back_face, spine) "
+                         "VALUES (:texture_id, :dvd_id, :front_face, :back_face, :spine)"),
+                    {"texture_id": selected_texture_id, "dvd_id": dvd_id, **paths},
+                )
+            #update the DVD information in the database
+            connection.execute(
+                text("UPDATE dvds SET title = :title, actors = :actors, directors = :directors, "
+                     "description = :description WHERE dvd_id = :dvd_id"),
+                {"title": title.strip(), "actors": actor_names, "directors": director_names,
+                 "description": description, "dvd_id": dvd_id},
+            )
+            #update the account_dvds table with the new texture set for the user
+            connection.execute(
+                text("UPDATE account_dvds SET texture_set_id = :texture_id "
+                     "WHERE dvd_id = :dvd_id AND user_id = "
+                     "(SELECT user_id FROM accounts WHERE username = :username)"),
+                {"texture_id": selected_texture_id, "dvd_id": dvd_id, "username": username},
+            )
+        committed = True
+    except IntegrityError as exc:
+        if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) == "dvds_identity_idx":
+            raise HTTPException(status_code=409, detail="DVD already exists") from exc
+        raise
+    finally:
+        if directory is not None and not committed and directory.is_dir():
+            shutil.rmtree(directory)
+
+    return DVDResponse(
+        dvd_id=str(dvd_id), title=title.strip(), actors=actor_names, directors=director_names,
+        description=description, texture_set_ids=[str(selected_texture_id)],
+    )
+
+#user adds an existing dvd to their account
 @router.post("/addExistingDVD", response_model=DVDResponse, status_code=201)
 def add_existing_dvd(
     payload: AddExistingDVDRequest, connection: Connection = Depends(get_connection)
@@ -208,6 +322,14 @@ def get_dvd(dvd_id: UUID, connection: Connection = Depends(get_connection)):
 
 @router.get("/user/{username}", response_model=list[DVDResponse])
 def get_user_dvds(username: str, connection: Connection = Depends(get_connection)):
+    #check if the user exists
+    user_id = connection.execute(
+        text("SELECT user_id FROM accounts WHERE username = :username"),
+        {"username": username},
+    ).scalar_one_or_none()
+    if user_id is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    #if the user exists, fetch their DVDs
     rows = connection.execute(
         text(ACCOUNTS_DVD_SELECT),
         {"username": username},

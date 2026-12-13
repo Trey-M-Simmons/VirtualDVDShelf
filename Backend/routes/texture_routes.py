@@ -18,6 +18,8 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 # Local texture paths in the database are relative to this directory.
 TEXTURE_DIRECTORY = Path(__file__).resolve().parents[1] / "textures"
+DEMO_TEXTURE_DIRECTORY = Path(__file__).resolve().parents[1] / "demo_data" / "textures"
+DEMO_TEXTURE_PREFIX = "demo-snapshot/"
 # FastAPI uses this list to reject unsupported face names with a 422 response.
 TextureFace = Literal["front_face", "back_face", "spine"]
 
@@ -50,6 +52,18 @@ def is_external_url(value: str) -> bool:
     # Only complete HTTP(S) URLs are returned directly or used as redirect targets.
     url = urlsplit(value)
     return url.scheme.lower() in ("http", "https") and bool(url.netloc)
+
+# resolve_demo_texture checks if the value refers to a local demo texture and returns its path.
+# Returns None if the value is not a local demo texture or is invalid.
+def resolve_demo_texture(value: str) -> Path | None:
+    if not value.startswith(DEMO_TEXTURE_PREFIX):
+        return None
+    relative = value.removeprefix(DEMO_TEXTURE_PREFIX)
+    root = DEMO_TEXTURE_DIRECTORY.resolve()
+    path = (root / relative).resolve()
+    if not relative or Path(relative).is_absolute() or not path.is_relative_to(root):
+        return None
+    return path
 
 
 # GET /api/textures/{texture_set_id} returns JSON describing one texture set.
@@ -89,8 +103,10 @@ def get_texture_face(
     # For local images, resolve symlinks and reject absolute paths or paths
     # that escape the texture directory, so unrelated files cannot be served.
     root = TEXTURE_DIRECTORY.resolve()
-    path = (root / value).resolve()
-    if not value or Path(value).is_absolute() or not path.is_relative_to(root):
+    path = resolve_demo_texture(value) if value.startswith(DEMO_TEXTURE_PREFIX) else (root / value).resolve()
+    if path is None or not value or Path(value).is_absolute() or (
+        not value.startswith(DEMO_TEXTURE_PREFIX) and not path.is_relative_to(root)
+    ):
         logger.error("Invalid local texture path for texture set %s, face %s", texture_set_id, face)
         raise HTTPException(status_code=500, detail="Invalid texture path")
     if not path.is_file():

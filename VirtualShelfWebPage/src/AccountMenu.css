@@ -9,3 +9,14 @@
 .account-panel {
   right: -7.5rem;
 }
+
+.account-demo {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid #b6a596;
+}
+
+.account-demo h3 {
+  margin: 0;
+  font-size: 1rem;
+}

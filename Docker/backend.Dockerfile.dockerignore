@@ -1,0 +1,6 @@
+**
+!Backend/
+!Backend/requirements.txt
+!Backend/*.py
+!Backend/routes/
+!Backend/routes/*.py
